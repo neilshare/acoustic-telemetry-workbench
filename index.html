@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RT-20200 · 本地实时音频环境监测工作台</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/workbench.css">
+</head>
+<body>
+  <div class="chassis-grain" aria-hidden="true"></div>
+  <div class="workbench-shell">
+    <!-- Top Hardware Transport & Control Bar -->
+    <header class="instrument-header">
+      <div class="header-top-row">
+        <div class="brand-plate">
+          <div class="brand-reticle" aria-hidden="true">
+            <span class="reticle-ring"></span>
+            <span class="reticle-core"></span>
+          </div>
+          <div class="brand-meta">
+            <div class="brand-code">ACOUSTIC TELEMETRY WORKBENCH <span class="brand-slash">//</span> RT-20200</div>
+            <h1 class="brand-title">本地实时音频环境监测工作台</h1>
+          </div>
+        </div>
+
+        <div class="telemetry-status-strip">
+          <div id="statusBadge" class="status-badge is-standby" role="status" aria-live="polite">
+            <span class="status-dot"></span>
+            <span id="statusText">待机 STANDBY</span>
+          </div>
+          <div class="meta-readout">
+            <span class="meta-label">会话时长</span>
+            <span id="sessionClock" class="meta-value tabular">00:00.0</span>
+          </div>
+          <div class="meta-readout">
+            <span class="meta-label">采样率</span>
+            <span id="sampleRateReadout" class="meta-value tabular">--.- kHz</span>
+          </div>
+          <div class="meta-readout">
+            <span class="meta-label">FFT</span>
+            <span id="fftSizeReadout" class="meta-value tabular">4096</span>
+          </div>
+        </div>
+
+        <div class="transport-actions">
+          <button id="toggleCaptureBtn" class="btn-transport btn-primary" type="button" aria-pressed="false">
+            <span class="btn-led" aria-hidden="true"></span>
+            <span id="toggleCaptureLabel">开始采集</span>
+          </button>
+          <button id="resetSessionBtn" class="btn-transport btn-secondary" type="button" title="重置会话统计、峰值与瀑布图">
+            重置会话
+          </button>
+        </div>
+      </div>
+
+      <!-- Control Rack Strip -->
+      <div class="control-rack">
+        <!-- Input Source & Device -->
+        <div class="rack-group rack-source">
+          <div class="rack-label-row">
+            <label for="sourceModeSelect" class="rack-label">信号源模式</label>
+            <span id="deviceCategoryBadge" class="mini-tag tag-neutral">待授权设备</span>
+          </div>
+          <div class="rack-inline">
+            <select id="sourceModeSelect" class="hw-select" aria-label="信号源模式">
+              <option value="hardware">本机实时硬件采集 (麦克风 / 外接声卡)</option>
+              <optgroup label="[标定测试源 · 自检模拟]">
+                <option value="cal:hum50">[标定测试源] 50Hz 工频电磁嗡鸣</option>
+                <option value="cal:hvac">[标定测试源] 空调通风稳态宽频噪声</option>
+                <option value="cal:speech">[标定测试源] 人声交谈共振峰模拟</option>
+                <option value="cal:typing">[标定测试源] 键盘敲击办公瞬态</option>
+                <option value="cal:whine">[标定测试源] 3.6kHz 高频机械/电子啸叫</option>
+                <option value="cal:traffic">[标定测试源] 室外低频交通车流轰鸣</option>
+              </optgroup>
+            </select>
+          </div>
+        </div>
+
+        <div class="rack-group rack-device" id="deviceControlGroup">
+          <div class="rack-label-row">
+            <label for="deviceSelect" class="rack-label">采集设备选择</label>
+            <button id="refreshDevicesBtn" class="link-btn" type="button">刷新设备</button>
+          </div>
+          <div class="rack-inline">
+            <select id="deviceSelect" class="hw-select" aria-label="音频输入设备">
+              <option value="">默认音频输入设备 (开始采集后读取完整名称)</option>
+            </select>
+            <label class="toggle-chip" title="关闭浏览器自动增益、降噪和回声消除，避免稳态环境噪声被滤除">
+              <input id="rawModeToggle" type="checkbox" checked>
+              <span class="chip-track"><span class="chip-thumb"></span></span>
+              <span class="chip-text">原生测量</span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Analysis Window Controls -->
+        <div class="rack-group rack-window">
+          <div class="rack-label-row">
+            <label for="windowPresetSelect" class="rack-label">分析窗口</label>
+            <span id="windowReadout" class="rack-value tabular">3.0s · 4096</span>
+          </div>
+          <div class="rack-inline">
+            <select id="windowPresetSelect" class="hw-select hw-select-compact" aria-label="分析窗口预设">
+              <option value="fast">瞬态快响 1.0s · 2048</option>
+              <option value="balanced" selected>标准均衡 3.0s · 4096</option>
+              <option value="steady">稳态精析 8.0s · 8192</option>
+            </select>
+            <div class="slider-pair" title="积分时间窗口 (0.8s – 10.0s)">
+              <span class="slider-micro-label">积分</span>
+              <input id="windowSlider" class="hw-slider" type="range" min="0.8" max="10.0" step="0.2" value="3.0" aria-label="时间积分窗口秒数">
+            </div>
+            <div class="slider-pair" title="频谱平滑系数 (0.15 – 0.92)">
+              <span class="slider-micro-label">平滑</span>
+              <input id="smoothingSlider" class="hw-slider hw-slider-short" type="range" min="0.15" max="0.92" step="0.01" value="0.68" aria-label="频谱平滑系数">
+              <span id="smoothingReadout" class="rack-micro-val tabular">0.68</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Sensitivity Trim -->
+        <div class="rack-group rack-sensitivity">
+          <div class="rack-label-row">
+            <label for="sensitivitySlider" class="rack-label">灵敏度增益</label>
+            <span id="sensitivityReadout" class="rack-value tabular accent-amber">+6.0 dB</span>
+          </div>
+          <div class="rack-inline">
+            <span class="scale-end tabular">-20</span>
+            <input id="sensitivitySlider" class="hw-slider hw-slider-amber" type="range" min="-20" max="36" step="0.5" value="6" title="双击复位至 0 dB" aria-label="灵敏度增益调节">
+            <span class="scale-end tabular">+36</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="alertBanner" class="alert-banner hidden" role="alert">
+        <span class="alert-icon">!</span>
+        <span id="alertBannerText"></span>
+        <button id="dismissAlertBtn" class="alert-close" type="button" aria-label="关闭提示">×</button>
+      </div>
+    </header>
+
+    <!-- Main Asymmetric 2-Column Workbench -->
+    <main class="workbench-grid">
+      <!-- Left Main Column (~63%): Coupled Scope Bay + Lower Telemetry -->
+      <section class="col-primary">
+        <!-- Coupled Scope Bay: RTA Spectrum + Frequency Caliper Rail + Waterfall -->
+        <article class="panel scope-bay">
+          <div class="panel-header scope-header">
+            <div class="panel-title-group">
+              <span class="module-index">CH-01</span>
+              <h2 class="panel-title">耦合对数示波舱 <span class="title-sub">实时频谱 · 主频游标尺 · 时频能量瀑布图</span></h2>
+            </div>
+
+            <div class="scope-toolbar">
+              <div class="dom-pill">
+                <span class="dom-pill-label">主频区间</span>
+                <span id="scopeDominantRange" class="dom-pill-val tabular">--- – --- Hz</span>
+              </div>
+              <label class="toggle-chip toggle-chip-amber">
+                <input id="peakHoldToggle" type="checkbox" checked>
+                <span class="chip-track"><span class="chip-thumb"></span></span>
+                <span class="chip-text">峰值保持</span>
+              </label>
+              <button id="clearPeakHoldBtn" class="mini-btn" type="button">清峰值</button>
+              <div class="cursor-telemetry" id="cursorTelemetry">光标: --- Hz | --- dB</div>
+            </div>
+          </div>
+
+          <div class="scope-viewport">
+            <div class="canvas-stage stage-spectrum">
+              <span class="axis-tag axis-tag-top">RTA 实时频谱 (dB)</span>
+              <canvas id="spectrumCanvas" aria-label="实时音频频谱图"></canvas>
+            </div>
+
+            <!-- Signature Differentiation Anchor: Etched Logarithmic Caliper Rail -->
+            <div class="canvas-stage stage-caliper">
+              <canvas id="caliperCanvas" aria-label="共享对数频率标尺与主频游标"></canvas>
+            </div>
+
+            <div class="canvas-stage stage-waterfall">
+              <span class="axis-tag axis-tag-wf">WATERFALL 时频瀑布 (NOW ↓)</span>
+              <canvas id="waterfallCanvas" aria-label="时间频率能量瀑布图"></canvas>
+              <div class="wf-colorbar" aria-hidden="true">
+                <span class="tabular">0 dB</span>
+                <span class="wf-gradient-bar"></span>
+                <span class="tabular">-100 dB</span>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Lower Acoustic Telemetry Split Grid -->
+        <div class="telemetry-split">
+          <!-- Volume & Dynamics -->
+          <article class="panel panel-volume">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="module-index">CH-02</span>
+                <h2 class="panel-title">音量与动态监测</h2>
+              </div>
+              <span id="loudnessStatusBadge" class="mini-tag tag-neutral">待采集</span>
+            </div>
+
+            <div class="volume-hero">
+              <div class="hero-metric">
+                <span class="hero-label">有效值音量 RMS</span>
+                <div class="hero-value-line">
+                  <span id="rmsDbfsValue" class="hero-number tabular">-∞</span>
+                  <span class="hero-unit">dBFS</span>
+                </div>
+              </div>
+              <div class="hero-divider" aria-hidden="true"></div>
+              <div class="hero-metric hero-metric-sub">
+                <span class="hero-label">相对估算声级</span>
+                <div class="hero-value-line">
+                  <span id="splEstimateValue" class="hero-number-sm tabular">--.-</span>
+                  <span class="hero-unit">dB SPL<sup title="未经声级计校准，基于典型麦克风灵敏度估算">*</sup></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Segmented Hardware Level Meter -->
+            <div class="meter-wrapper" aria-label="实时音量电平表">
+              <div id="segmentedMeter" class="segmented-meter"></div>
+              <div id="meterPeakTick" class="meter-peak-tick" style="left: 0%;"></div>
+              <div class="meter-scale tabular">
+                <span>-80</span>
+                <span>-60</span>
+                <span>-40</span>
+                <span>-24</span>
+                <span>-12</span>
+                <span>-6</span>
+                <span>0 dB</span>
+              </div>
+            </div>
+
+            <div class="metrics-quad">
+              <div class="metric-cell">
+                <span class="metric-label">瞬时峰值 Peak</span>
+                <span id="peakDbfsValue" class="metric-val tabular">--.- dBFS</span>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-label">波峰因数 Crest</span>
+                <span id="crestFactorValue" class="metric-val tabular">--.- dB</span>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-label">本底噪声 L90</span>
+                <span id="noiseFloorValue" class="metric-val tabular">--.- dBFS</span>
+              </div>
+              <div class="metric-cell">
+                <span class="metric-label">声场稳态指数</span>
+                <span id="stationarityValue" class="metric-val tabular">-- %</span>
+              </div>
+            </div>
+
+            <p class="panel-footnote">* 相对声级基于常见内置麦克风满刻度参考 (≈94 dB SPL @ -6 dBFS 叠加增益修正)，仅供参考，不可替代计量校准声级计。</p>
+          </article>
+
+          <!-- 7-Band Energy Distribution & Top-4 Frequency Peaks -->
+          <article class="panel panel-bands">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <span class="module-index">CH-03</span>
+                <h2 class="panel-title">频段能量分布与主峰</h2>
+              </div>
+              <span id="bandEnergySum" class="mini-tag tag-neutral tabular">总能量 --%</span>
+            </div>
+
+            <div id="bandDistributionList" class="band-list" aria-label="七频段能量分布">
+              <!-- Populated by JS -->
+            </div>
+
+            <div class="peaks-section">
+              <div class="peaks-header-row">
+                <span class="sub-section-title">主要频率峰值 TOP-4</span>
+                <span class="sub-section-hint">抛物线插值精定位</span>
+              </div>
+              <table class="peaks-table">
+                <thead>
+                  <tr>
+                    <th>峰</th>
+                    <th>频率 (Hz)</th>
+                    <th>幅值 (dB)</th>
+                    <th>频段</th>
+                    <th>谐波 / 显著度</th>
+                  </tr>
+                </thead>
+                <tbody id="topPeaksBody">
+                  <tr><td colspan="5" class="table-empty">等待采集数据…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Right Secondary Column (~37%): Source Inference + Session Summary -->
+      <aside class="col-secondary">
+        <!-- Intelligent Source Inference & Acoustic Fingerprint -->
+        <article class="panel panel-inference">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="module-index">ID-01</span>
+              <h2 class="panel-title">声源推断与声纹特征</h2>
+            </div>
+            <span id="windowMaturityTag" class="mini-tag tag-neutral tabular">等待窗口</span>
+          </div>
+
+          <!-- Primary Frequency Range Diagnosis Strip -->
+          <div class="range-diagnosis-strip">
+            <div class="range-diag-cell">
+              <span class="diag-label">主能量频率范围</span>
+              <span id="infPrimaryRange" class="diag-val tabular accent-amber">--- – --- Hz</span>
+            </div>
+            <div class="range-diag-cell">
+              <span class="diag-label">有效带宽 Δf</span>
+              <span id="infBandwidth" class="diag-val tabular">--- Hz</span>
+            </div>
+            <div class="range-diag-cell">
+              <span class="diag-label">能量集中度</span>
+              <span id="infConcentration" class="diag-val tabular">-- %</span>
+            </div>
+            <div class="range-diag-cell">
+              <span class="diag-label">频谱形态</span>
+              <span id="infSpectralType" class="diag-val">待分析</span>
+            </div>
+          </div>
+
+          <!-- Source Hypothesis Hero Card -->
+          <div class="hypothesis-card" id="hypothesisCard">
+            <div class="hyp-top">
+              <div class="hyp-meta">
+                <span class="hyp-kicker">可能来源判断</span>
+                <h3 id="infSourceTitle" class="hyp-title">待机中 · 等待采集环境音频</h3>
+              </div>
+              <div class="hyp-conf-badge" id="infConfBadge">
+                <span id="infConfPct" class="conf-pct tabular">--%</span>
+                <span id="infConfTier" class="conf-tier">待评估</span>
+              </div>
+            </div>
+
+            <div class="conf-bar-track" aria-hidden="true">
+              <div id="infConfBar" class="conf-bar-fill" style="width: 0%;"></div>
+            </div>
+
+            <div class="hyp-secondary-row" id="infSecondaryRow">
+              <span class="sec-label">并发/背景声源:</span>
+              <span id="infSecondarySource" class="sec-value">未检测到明显并发叠加声源</span>
+            </div>
+          </div>
+
+          <!-- 5-Dimension Acoustic Fingerprint Gauges -->
+          <div class="fingerprint-section">
+            <div class="sub-section-title">声纹特征向量 (实时)</div>
+            <div class="fp-grid">
+              <div class="fp-item">
+                <div class="fp-head"><span>谱平坦度 SFM</span><span id="fpSfmVal" class="tabular">--</span></div>
+                <div class="fp-track"><div id="fpSfmBar" class="fp-fill"></div></div>
+              </div>
+              <div class="fp-item">
+                <div class="fp-head"><span>窄带谐波度</span><span id="fpHarmVal" class="tabular">--</span></div>
+                <div class="fp-track"><div id="fpHarmBar" class="fp-fill fp-amber"></div></div>
+              </div>
+              <div class="fp-item">
+                <div class="fp-head"><span>时域稳态性</span><span id="fpStatVal" class="tabular">--</span></div>
+                <div class="fp-track"><div id="fpStatBar" class="fp-fill"></div></div>
+              </div>
+              <div class="fp-item">
+                <div class="fp-head"><span>瞬态脉冲率</span><span id="fpTransVal" class="tabular">--</span></div>
+                <div class="fp-track"><div id="fpTransBar" class="fp-fill fp-amber"></div></div>
+              </div>
+              <div class="fp-item fp-item-wide">
+                <div class="fp-head"><span>语音包络调制 (2–8 Hz)</span><span id="fpSpeechVal" class="tabular">--</span></div>
+                <div class="fp-track"><div id="fpSpeechBar" class="fp-fill"></div></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Evidence Chain -->
+          <div class="evidence-section">
+            <div class="sub-section-title">判断依据 (量化特征链)</div>
+            <ul id="evidenceList" class="evidence-list">
+              <li class="evidence-placeholder">点击「开始采集」或切换标定测试源后，系统将实时输出频谱、时间演化与声纹匹配依据。</li>
+            </ul>
+          </div>
+
+          <!-- Uncertainty & Limitation Box -->
+          <div class="uncertainty-box">
+            <div class="uncertainty-head">
+              <span class="uncertainty-tag">不确定性说明</span>
+              <span id="uncertaintyLevelTag" class="mini-tag tag-amber">单麦限制</span>
+            </div>
+            <ul id="uncertaintyList" class="uncertainty-list">
+              <li>当前尚未采集有效音频样本。单通道麦克风无法判定声源空间方位（DoA），且设备频响未做声学计量校准。</li>
+            </ul>
+          </div>
+        </article>
+
+        <!-- Comprehensive Analysis Summary Panel -->
+        <article class="panel panel-summary">
+          <div class="panel-header">
+            <div class="panel-title-group">
+              <span class="module-index">SUM-01</span>
+              <h2 class="panel-title">综合分析结果汇总</h2>
+            </div>
+            <span id="envGradeBadge" class="mini-tag tag-neutral">未评级</span>
+          </div>
+
+          <div class="summary-kpis">
+            <div class="sum-kpi">
+              <span class="sum-kpi-label">等效声级 Leq</span>
+              <span id="sumLeq" class="sum-kpi-val tabular">--.- dB</span>
+              <span id="sumLeqSpl" class="sum-kpi-sub tabular">≈ -- SPL</span>
+            </div>
+            <div class="sum-kpi">
+              <span class="sum-kpi-label">最大峰值 Lmax</span>
+              <span id="sumLmax" class="sum-kpi-val tabular">--.- dB</span>
+              <span class="sum-kpi-sub tabular">会话极值</span>
+            </div>
+            <div class="sum-kpi">
+              <span class="sum-kpi-label">环境本底 L90</span>
+              <span id="sumL90" class="sum-kpi-val tabular">--.- dB</span>
+              <span class="sum-kpi-sub tabular">背景基准</span>
+            </div>
+            <div class="sum-kpi">
+              <span class="sum-kpi-label">有效采集帧</span>
+              <span id="sumDuration" class="sum-kpi-val tabular">0.0 s</span>
+              <span id="sumSampleCount" class="sum-kpi-sub tabular">0 帧</span>
+            </div>
+          </div>
+
+          <div class="composition-section">
+            <div class="sub-section-row">
+              <span class="sub-section-title">会话主导声源占比</span>
+              <span id="sumClusterRange" class="sub-section-hint tabular">主频聚类: ---</span>
+            </div>
+            <div id="compositionStackedBar" class="stacked-bar" aria-label="声源时间占比分布">
+              <div class="stacked-empty"></div>
+            </div>
+            <div id="compositionLegend" class="composition-legend"></div>
+          </div>
+
+          <div class="narrative-box">
+            <div class="sub-section-title">综合诊断结论</div>
+            <p id="summaryNarrative" class="narrative-text">
+              尚无会话分析结果。开始采集后，本面板将持续汇总当前环境的等效声级、主导频率分布、声源演变比例，并在停止采集后完整保留诊断快照供核查与导出。
+            </p>
+          </div>
+
+          <div class="timeline-section">
+            <div class="sub-section-title">声学事件与状态演变时间线</div>
+            <ul id="eventTimeline" class="event-timeline">
+              <li class="timeline-empty">暂无状态切换记录</li>
+            </ul>
+          </div>
+
+          <div class="summary-actions">
+            <button id="exportPdfBtn" class="btn-action btn-action-pdf" type="button">导出 PDF 分析报告</button>
+            <button id="copyReportBtn" class="btn-action" type="button">复制诊断报告 (Markdown)</button>
+            <button id="exportJsonBtn" class="btn-action" type="button">导出 JSON 快照</button>
+          </div>
+        </article>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Ordered Classic Scripts: Zero CORS issues on file:// and http:// -->
+  <script defer src="js/audio-engine.js"></script>
+  <script defer src="js/dsp-analyzer.js"></script>
+  <script defer src="js/source-classifier.js"></script>
+  <script defer src="js/visualizers.js"></script>
+  <script defer src="js/pdf-exporter.js"></script>
+  <script defer src="js/app.js"></script>
+</body>
+</html>
