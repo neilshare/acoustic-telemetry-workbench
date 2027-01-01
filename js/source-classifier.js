@@ -108,6 +108,17 @@
         this.smoothScores[a.id] = 0;
       }
       this.lastTopId = null;
+      this.stablePrimaryId = null;
+      this.challengerId = null;
+      this.challengerSinceMs = 0;
+      this.snrRmsSmooth = -75;
+      this.isLowSnr = false;
+      this.isOverlapAmbiguous = false;
+      this.hasWindowConverged = false;
+      this.latchedUncertainty = null;
+      this.latchedUncertaintyTag = "常规边界";
+      this.lastUncertaintyUpdateMs = 0;
+      this.lastContextKey = "";
     }
 
     classify(features, context) {
@@ -254,8 +265,34 @@
       }
       ranked.sort((x, y) => y.score - x.score);
 
-      const primary = ranked[0];
-      const secondary = ranked[1];
+      const nowMs = features.timestampMs || (typeof performance !== "undefined" ? performance.now() : Date.now());
+
+      // Primary source hysteresis: hold current winner unless challenger leads by >= 0.05
+      // or holds the lead continuously for >= 850 ms.
+      const leader = ranked[0];
+      if (!this.stablePrimaryId) {
+        this.stablePrimaryId = leader.id;
+        this.challengerId = null;
+        this.challengerSinceMs = 0;
+      } else if (leader.id === this.stablePrimaryId) {
+        this.challengerId = null;
+        this.challengerSinceMs = 0;
+      } else {
+        const holder = ranked.find((r) => r.id === this.stablePrimaryId) || leader;
+        const leadGap = leader.score - holder.score;
+        if (this.challengerId !== leader.id) {
+          this.challengerId = leader.id;
+          this.challengerSinceMs = nowMs;
+        }
+        if (leadGap >= 0.05 || nowMs - this.challengerSinceMs >= 850) {
+          this.stablePrimaryId = leader.id;
+          this.challengerId = null;
+          this.challengerSinceMs = 0;
+        }
+      }
+
+      const primary = ranked.find((r) => r.id === this.stablePrimaryId) || ranked[0];
+      const secondary = ranked.find((r) => r.id !== primary.id) || ranked[1];
       const margin = Math.max(0, primary.score - (secondary ? secondary.score : 0));
 
       // Transparent confidence calculation
@@ -276,11 +313,52 @@
         secondary.score >= 0.32 &&
         secondary.score >= primary.score * 0.62;
 
-      // Dynamic quantitative evidence chain
-      const evidence = this._buildEvidence(primary, secondary, features, mainsPeakHits, whinePeak);
+      // Schmitt-trigger deadbands for calm, chatter-free uncertainty evaluation
+      this.snrRmsSmooth = this.snrRmsSmooth * 0.9 + rms * 0.1;
+      if (!this.isLowSnr && this.snrRmsSmooth < -65.5) {
+        this.isLowSnr = true;
+      } else if (this.isLowSnr && this.snrRmsSmooth > -60.5) {
+        this.isLowSnr = false;
+      }
 
-      // Context-sensitive uncertainty disclosures
-      const uncertainty = this._buildUncertainty(primary, secondary, margin, features, ctx, hasSecondary);
+      if (!this.isOverlapAmbiguous && (hasSecondary || margin < 0.12)) {
+        this.isOverlapAmbiguous = true;
+      } else if (
+        this.isOverlapAmbiguous &&
+        !hasSecondary &&
+        margin > 0.19 &&
+        (!secondary || secondary.score < 0.27)
+      ) {
+        this.isOverlapAmbiguous = false;
+      }
+
+      if (!this.hasWindowConverged && features.windowMaturity >= 0.92) {
+        this.hasWindowConverged = true;
+      } else if (this.hasWindowConverged && features.windowMaturity < 0.55) {
+        this.hasWindowConverged = false;
+      }
+
+      // Dynamic quantitative evidence chain (fixed 4-slot layout)
+      const evidence = this._buildEvidence(primary, secondary, margin, features, mainsPeakHits, whinePeak);
+
+      // Context-sensitive uncertainty disclosures with 1.5s dwell latch
+      const tierTag =
+        confidenceTier === "高置信度"
+          ? "常规边界"
+          : confidenceTier === "中置信度"
+          ? "存在叠加"
+          : "高不确定";
+      const contextKey = `${Boolean(ctx.isCalibration)}|${ctx.rawMode !== false}|${primary.id}`;
+      if (
+        !this.latchedUncertainty ||
+        contextKey !== this.lastContextKey ||
+        nowMs - this.lastUncertaintyUpdateMs >= 1500
+      ) {
+        this.latchedUncertainty = this._buildUncertainty(primary, secondary, ctx);
+        this.latchedUncertaintyTag = tierTag;
+        this.lastUncertaintyUpdateMs = nowMs;
+        this.lastContextKey = contextKey;
+      }
 
       return {
         primary,
@@ -290,11 +368,12 @@
         confidenceTier,
         margin,
         evidence,
-        uncertainty
+        uncertainty: this.latchedUncertainty,
+        uncertaintyTag: this.latchedUncertaintyTag
       };
     }
 
-    _buildEvidence(primary, secondary, f, mainsPeakHits, whinePeak) {
+    _buildEvidence(primary, secondary, margin, f, mainsPeakHits, whinePeak) {
       const domLow = fmtHz(f.dominantRange.lowHz);
       const domHigh = fmtHz(f.dominantRange.highHz);
       const domBand = f.dominantBand;
@@ -381,24 +460,31 @@
             0
           )}%），表明现场可能存在声源叠加。`
         });
+      } else {
+        list.push({
+          tag: "主次区分",
+          text: `当前主导声源特征明确（主次分差 ${(margin * 100).toFixed(
+            0
+          )}%），未检出显著并发叠加干扰。`
+        });
       }
 
       return list;
     }
 
-    _buildUncertainty(primary, secondary, margin, f, ctx, hasSecondary) {
+    _buildUncertainty(primary, secondary, ctx) {
       const items = [];
-      if (f.windowMaturity < 0.9) {
-        items.push(`分析窗口仍在收敛中（已缓冲 ${f.bufferedSec.toFixed(1)} s），低频稳态与周期判断可能会微调。`);
+      if (!this.hasWindowConverged) {
+        items.push("分析窗口正在累积样本建立统计基准，低频稳态与周期特征将随缓冲趋于稳定。");
       }
-      if (f.rmsDbfs < -64) {
-        items.push(`当前输入信噪比较低（RMS ${f.rmsDbfs.toFixed(1)} dBFS），易受麦克风前级热噪或量化底噪干扰。`);
+      if (this.isLowSnr) {
+        items.push("当前输入信噪比偏低（接近本底阈值），微弱频谱特征易受麦克风前级底噪干扰。");
       }
-      if (hasSecondary || margin < 0.14) {
+      if (this.isOverlapAmbiguous) {
         items.push(
-          `声源候选区分度有限（前两名分差 ${(margin * 100).toFixed(0)}%），若存在「${
-            secondary ? secondary.shortName : "其他声源"
-          }」同时发声，频谱特征会发生混叠。`
+          `多声源特征接近（存在「${
+            secondary ? secondary.shortName : "并发声源"
+          }」混叠可能），重叠频段区分度受限。`
         );
       }
       if (primary.id === "mains_hum" || primary.id === "traffic_rumble") {

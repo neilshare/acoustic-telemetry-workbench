@@ -1332,6 +1332,9 @@ html, body {
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .hyp-conf-badge {
@@ -1392,6 +1395,11 @@ html, body {
 
 .sec-value {
   color: var(--text-secondary);
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Fingerprint Gauges */
@@ -1444,11 +1452,25 @@ html, body {
 
 .evidence-list {
   margin: 6px 0 0;
-  padding: 0;
+  padding: 0 3px 0 0;
   list-style: none;
   display: flex;
   flex-direction: column;
   gap: 5px;
+  height: 208px;
+  overflow-y: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.evidence-list::-webkit-scrollbar,
+.uncertainty-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.evidence-list::-webkit-scrollbar-thumb,
+.uncertainty-list::-webkit-scrollbar-thumb {
+  background: rgba(214, 226, 240, 0.16);
+  border-radius: 99px;
 }
 
 .evidence-list li {
@@ -1480,6 +1502,9 @@ html, body {
   border-left: 3px solid var(--signal-amber);
   border-radius: var(--radius-sm);
   padding: 8px 10px;
+  height: 132px;
+  display: flex;
+  flex-direction: column;
 }
 
 .uncertainty-head {
@@ -1487,6 +1512,7 @@ html, body {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 5px;
+  flex-shrink: 0;
 }
 
 .uncertainty-tag {
@@ -1498,13 +1524,16 @@ html, body {
 
 .uncertainty-list {
   margin: 0;
-  padding-left: 16px;
+  padding: 0 3px 0 16px;
   display: flex;
   flex-direction: column;
   gap: 3px;
   font-size: 11px;
   line-height: 1.42;
   color: #e6cfaa;
+  flex: 1;
+  overflow-y: auto;
+  font-variant-numeric: tabular-nums;
 }
 
 /* =====================================================================
@@ -1611,6 +1640,8 @@ html, body {
   font-size: 11.5px;
   line-height: 1.55;
   color: var(--text-primary);
+  min-height: 72px;
+  font-variant-numeric: tabular-nums;
 }
 
 .timeline-section {

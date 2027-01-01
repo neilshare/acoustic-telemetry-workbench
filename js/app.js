@@ -55,6 +55,9 @@
       this.lastWaterfallMs = 0;
       this.lastFeatures = null;
       this.lastInference = null;
+      this.lastUncertaintyKey = "";
+      this.lastEvidenceKey = "";
+      this.lastEvidenceUpdateMs = 0;
       this.lastDeviceInfo = { label: "待机", categoryLabel: "待授权设备" };
       this.state = "standby"; // standby | live | cal | frozen
 
@@ -456,7 +459,7 @@
       // Preserve last visualizers and sync DOM one final time so scope caliper & readouts match!
       this._setStatus(this.aggregator.frameCount > 0 ? "frozen" : "standby");
       if (this.lastFeatures && this.lastInference) {
-        this._updateTelemetryDom(this.lastFeatures, this.lastInference);
+        this._updateTelemetryDom(this.lastFeatures, this.lastInference, true);
         this._updateSummaryDom(this.aggregator.getSummary(this.lastFeatures, this.lastInference, this.lastDeviceInfo));
       }
     }
@@ -467,6 +470,9 @@
       this.aggregator.reset();
       this.lastFeatures = null;
       this.lastInference = null;
+      this.lastUncertaintyKey = "";
+      this.lastEvidenceKey = "";
+      this.lastEvidenceUpdateMs = 0;
       this.visualizers.clearWaterfall();
       this.dom.sessionClock.textContent = "00:00.0";
       this.dom.scopeDominantRange.textContent = "--- – --- Hz";
@@ -555,7 +561,7 @@
       this.rafId = requestAnimationFrame((ts) => this._loop(ts));
     }
 
-    _updateTelemetryDom(f, inf) {
+    _updateTelemetryDom(f, inf, forceProseSync) {
       // Session clock & scope dominant range
       this.dom.sessionClock.textContent = formatClock(this.aggregator.totalDurationSec);
       const domText = `${AW.fmtHz(f.dominantRange.lowHz)} – ${AW.fmtHz(f.dominantRange.highHz)}`;
@@ -669,19 +675,36 @@
       this.dom.fpSpeechVal.textContent = `${speechPct}% (${f.syllabicRateHz.toFixed(1)}Hz)`;
       this.dom.fpSpeechBar.style.width = `${speechPct}%`;
 
-      // Evidence list
-      this.dom.evidenceList.innerHTML = inf.evidence
-        .map((ev) => `<li><span class="ev-tag">[${ev.tag}]</span>${ev.text}</li>`)
-        .join("");
+      // Evidence list (readable 600ms cadence + diff-gated DOM writes)
+      const shouldRefreshEvidence =
+        forceProseSync ||
+        this.lastEvidenceUpdateMs === 0 ||
+        f.timestampMs - this.lastEvidenceUpdateMs >= 600;
+      if (shouldRefreshEvidence) {
+        this.lastEvidenceUpdateMs = f.timestampMs;
+        const evKey = inf.evidence.map((ev) => `${ev.tag}:${ev.text}`).join("||");
+        if (evKey !== this.lastEvidenceKey) {
+          this.lastEvidenceKey = evKey;
+          this.dom.evidenceList.innerHTML = inf.evidence
+            .map((ev) => `<li><span class="ev-tag">[${ev.tag}]</span>${ev.text}</li>`)
+            .join("");
+        }
+      }
 
-      // Uncertainty list
-      this.dom.uncertaintyLevelTag.textContent =
-        inf.confidenceTier === "高置信度"
+      // Uncertainty list (diff-gated; only writes when latched content or tag changes)
+      const uTag =
+        inf.uncertaintyTag ||
+        (inf.confidenceTier === "高置信度"
           ? "常规边界"
           : inf.confidenceTier === "中置信度"
           ? "存在叠加"
-          : "高不确定";
-      this.dom.uncertaintyList.innerHTML = inf.uncertainty.map((u) => `<li>${u}</li>`).join("");
+          : "高不确定");
+      const uKey = `${uTag}|${inf.uncertainty.join("||")}`;
+      if (uKey !== this.lastUncertaintyKey) {
+        this.lastUncertaintyKey = uKey;
+        this.dom.uncertaintyLevelTag.textContent = uTag;
+        this.dom.uncertaintyList.innerHTML = inf.uncertainty.map((u) => `<li>${u}</li>`).join("");
+      }
     }
 
     _updateSummaryDom(sum) {
